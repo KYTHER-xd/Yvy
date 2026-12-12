@@ -23,13 +23,10 @@ const setStatus = (id, msg) => {
 const fmt = n => `${(n / 1048576).toFixed(1)} MB`;
 
 function phase(label) {
-  const wrap = $("progressWrap");
-  wrap.classList.remove("hidden");
-
+  $("progressWrap").classList.remove("hidden");
   $("progressText").textContent = label;
 
-  // No percentage is shown when the operation has no
-  // reliable measurable progress.
+  // No fake percentage for operations without measurable progress.
   $("progressPct").style.display = "none";
   $("progressBar").style.display = "none";
 }
@@ -41,7 +38,6 @@ function measuredProgress(label, pct) {
 
   $("progressWrap").classList.remove("hidden");
   $("progressText").textContent = label;
-
   $("progressPct").style.display = "";
   $("progressBar").style.display = "";
 
@@ -219,6 +215,7 @@ dz.addEventListener("drop", e => {
   if (file) selectFile(file);
 });
 
+// FFmpeg loader: uses your own Netlify-hosted worker.
 async function getFFmpeg() {
   if (state.ffmpeg?.loaded) return state.ffmpeg;
 
@@ -235,22 +232,25 @@ async function getFFmpeg() {
   ff.on("progress", ({ progress: p }) => {
     if (!state.progressActive || !Number.isFinite(p)) return;
 
-    measuredProgress(
-      state.progressLabel,
-      p * 100
-    );
+    measuredProgress(state.progressLabel, p * 100);
   });
 
-  const base =
+  const coreBase =
     "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm";
 
+  const workerURL =
+    `${location.origin}/ffmpeg/worker.js`;
+
   await ff.load({
+    classWorkerURL: workerURL,
+
     coreURL: await toBlobURL(
-      `${base}/ffmpeg-core.js`,
+      `${coreBase}/ffmpeg-core.js`,
       "text/javascript"
     ),
+
     wasmURL: await toBlobURL(
-      `${base}/ffmpeg-core.wasm`,
+      `${coreBase}/ffmpeg-core.wasm`,
       "application/wasm"
     )
   });
@@ -536,7 +536,6 @@ function updatePreview() {
   const caption = $("previewCaption");
   caption.innerHTML = "";
 
-  // Do not display invented example words.
   if (!state.words.length) {
     $("preview").style.alignItems =
       $("position").value === "top"
