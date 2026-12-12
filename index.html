@@ -1,82 +1,351 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090d18">
-  <title>SpeechSync — Word-synced captions</title>
+  <meta name="description" content="Create word-synced captions for your videos in your browser.">
+  <title>SpeechSync — Word-Synced Captions</title>
   <link rel="stylesheet" href="styles.css">
 </head>
+
 <body>
   <div class="shell">
+
     <header class="topbar">
-      <a class="brand" href="#"><span class="brand-mark">S</span><span>Speech<span class="accent">Sync</span></span></a>
-      <span class="local-pill"><i></i> Runs in your browser</span>
+      <a class="brand" href="#">
+        <span class="brand-mark">S</span>
+        <span>Speech<span class="accent">Sync</span></span>
+      </a>
+      <span class="local-pill">
+        <i></i> Runs in your browser
+      </span>
     </header>
 
     <main>
+
       <section class="hero">
         <div class="eyebrow">CAPTIONS THAT MOVE WITH EVERY WORD</div>
         <h1>Make every word <span class="gradient">hit.</span></h1>
-        <p>Upload a video, transcribe it in your browser, style your captions, and export an MP4.</p>
+        <p>
+          Upload a video or audio file, generate a transcript,
+          customize your captions and export your finished MP4.
+        </p>
       </section>
 
+      <!-- UPLOAD -->
       <section class="workspace">
+
         <div class="panel upload-panel">
-          <div class="panel-heading"><div><span class="step">01</span><h2>Upload video</h2></div><span class="subtle">MP4, MOV, WEBM</span></div>
-          <label class="dropzone" id="dropzone" for="videoInput">
-            <input id="videoInput" type="file" accept="video/*,audio/*">
-            <span class="upload-icon">↑</span>
-            <strong>Drop your video here</strong>
-            <span>or <u>browse files</u></span>
-            <small>Processing happens on your device. Large files need more memory.</small>
-          </label>
-          <div class="file-row hidden" id="fileRow"><span class="file-icon">▶</span><div class="file-info"><b id="fileName">video.mp4</b><small id="fileSize"></small></div><button class="text-btn" id="removeFile">Remove</button></div>
-          <div class="actions">
-            <button class="button primary" id="transcribeBtn" disabled>Transcribe video <span>→</span></button>
-            <span class="hint">First run downloads the speech model (about 80–150 MB).</span>
+
+          <div class="panel-heading">
+            <div>
+              <span class="step">01</span>
+              <h2>Upload media</h2>
+            </div>
+            <span class="subtle">MP4, MOV, WEBM, MP3, WAV</span>
           </div>
-          <div class="progress-wrap hidden" id="progressWrap"><div class="progress-label"><span id="progressText">Preparing…</span><span id="progressPct">0%</span></div><div class="progress"><i id="progressBar"></i></div></div>
-          <div class="status" id="status" aria-live="polite">Choose a video to begin.</div>
+
+          <label class="dropzone" id="dropzone" for="videoInput">
+
+            <input
+              id="videoInput"
+              type="file"
+              accept="video/*,audio/*,.mp4,.mov,.webm,.mp3,.wav,.m4a,.aac,.ogg,.flac"
+            >
+
+            <span class="upload-icon">↑</span>
+            <strong>Drop your video or audio here</strong>
+            <span>or <u>browse files</u></span>
+            <small>
+              Your media is processed locally in your browser.
+            </small>
+
+          </label>
+
+          <div class="file-row hidden" id="fileRow">
+
+            <span class="file-icon">▶</span>
+
+            <div class="file-info">
+              <b id="fileName">media.mp4</b>
+              <small id="fileSize"></small>
+            </div>
+
+            <button
+              type="button"
+              class="text-btn"
+              id="removeFile"
+            >
+              Remove
+            </button>
+
+          </div>
+
+          <!-- JavaScript inserts the uploaded video preview here -->
+
+          <div class="actions">
+
+            <button
+              type="button"
+              class="button primary"
+              id="transcribeBtn"
+              disabled
+            >
+              Transcribe video <span>→</span>
+            </button>
+
+            <span class="hint">
+              First use downloads the speech recognition model.
+            </span>
+
+          </div>
+
+          <div class="progress-wrap hidden" id="progressWrap">
+
+            <div class="progress-label">
+              <span id="progressText">Preparing…</span>
+              <span id="progressPct">0%</span>
+            </div>
+
+            <div class="progress">
+              <i id="progressBar"></i>
+            </div>
+
+          </div>
+
+          <div
+            class="status"
+            id="status"
+            aria-live="polite"
+          >
+            Choose a video or audio file to begin.
+          </div>
+
         </div>
+
+        <!-- CAPTION EDITOR -->
 
         <div class="panel editor-panel">
-          <div class="panel-heading"><div><span class="step">02</span><h2>Caption style</h2></div><span class="subtle">LIVE PREVIEW</span></div>
+
+          <div class="panel-heading">
+            <div>
+              <span class="step">02</span>
+              <h2>Caption style</h2>
+            </div>
+            <span class="subtle">LIVE PREVIEW</span>
+          </div>
+
           <div class="preview" id="preview">
+
             <div class="preview-tag">PREVIEW</div>
-            <div class="preview-caption" id="previewCaption"><span class="word">Your</span> <span class="word active">words</span> <span class="word">go</span> <span class="word">here.</span></div>
+
+            <div
+              class="preview-caption"
+              id="previewCaption"
+            >
+              <span class="word">Your</span>
+              <span class="word active">words</span>
+              <span class="word">go</span>
+              <span class="word">here.</span>
+            </div>
+
           </div>
+
           <div class="style-grid" id="styleGrid">
-            <button class="style-card selected" data-style="karaoke"><span class="style-sample karaoke">WORD BY WORD</span><b>Karaoke</b></button>
-            <button class="style-card" data-style="pop"><span class="style-sample pop">POP!</span><b>Pop</b></button>
-            <button class="style-card" data-style="typewriter"><span class="style-sample typewriter">Typewriter_</span><b>Typewriter</b></button>
-            <button class="style-card" data-style="shake"><span class="style-sample shake">SHAKE</span><b>Shake</b></button>
-            <button class="style-card" data-style="slide"><span class="style-sample slide">SLIDE IN</span><b>Slide</b></button>
-            <button class="style-card" data-style="glow"><span class="style-sample glow">GLOW</span><b>Glow</b></button>
+
+            <button
+              type="button"
+              class="style-card selected"
+              data-style="karaoke"
+            >
+              <span class="style-sample karaoke">WORD BY WORD</span>
+              <b>Karaoke</b>
+            </button>
+
+            <button
+              type="button"
+              class="style-card"
+              data-style="pop"
+            >
+              <span class="style-sample pop">POP!</span>
+              <b>Pop</b>
+            </button>
+
+            <button
+              type="button"
+              class="style-card"
+              data-style="typewriter"
+            >
+              <span class="style-sample typewriter">Typewriter_</span>
+              <b>Typewriter</b>
+            </button>
+
+            <button
+              type="button"
+              class="style-card"
+              data-style="shake"
+            >
+              <span class="style-sample shake">SHAKE</span>
+              <b>Shake</b>
+            </button>
+
+            <button
+              type="button"
+              class="style-card"
+              data-style="slide"
+            >
+              <span class="style-sample slide">SLIDE IN</span>
+              <b>Slide</b>
+            </button>
+
+            <button
+              type="button"
+              class="style-card"
+              data-style="glow"
+            >
+              <span class="style-sample glow">GLOW</span>
+              <b>Glow</b>
+            </button>
+
           </div>
+
+          <!-- CAPTION CONTROLS -->
+
           <div class="controls">
-            <label>Font size <output id="fontSizeOut">54</output><input id="fontSize" type="range" min="28" max="84" value="54"></label>
-            <label>Position <select id="position"><option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option></select></label>
-            <label>Text color <input id="textColor" type="color" value="#ffffff"></label>
-            <label>Highlight <input id="highlightColor" type="color" value="#ffe34d"></label>
+
+            <label>
+              Font size
+              <output id="fontSizeOut">54</output>
+
+              <input
+                id="fontSize"
+                type="range"
+                min="28"
+                max="84"
+                value="54"
+              >
+            </label>
+
+            <label>
+              Position
+
+              <select id="position">
+                <option value="bottom">Bottom</option>
+                <option value="middle">Middle</option>
+                <option value="top">Top</option>
+              </select>
+            </label>
+
+            <label>
+              Text color
+
+              <input
+                id="textColor"
+                type="color"
+                value="#ffffff"
+              >
+            </label>
+
+            <label>
+              Highlight color
+
+              <input
+                id="highlightColor"
+                type="color"
+                value="#ffe34d"
+              >
+            </label>
+
           </div>
+
         </div>
+
       </section>
+
+      <!-- TRANSCRIPT -->
 
       <section class="panel transcript-panel">
-        <div class="panel-heading"><div><span class="step">03</span><h2>Transcript</h2></div><div class="transcript-actions"><button class="text-btn" id="downloadJson" disabled>Download words.json</button><span class="subtle" id="wordCount">0 words</span></div></div>
-        <div class="transcript-empty" id="transcriptEmpty">Your timestamped words will appear here after transcription.</div>
-        <div class="transcript-list hidden" id="transcriptList"></div>
+
+        <div class="panel-heading">
+
+          <div>
+            <span class="step">03</span>
+            <h2>Transcript</h2>
+          </div>
+
+          <div class="transcript-actions">
+
+            <button
+              type="button"
+              class="text-btn"
+              id="downloadJson"
+              disabled
+            >
+              Download words.json
+            </button>
+
+            <span class="subtle" id="wordCount">
+              0 words
+            </span>
+
+          </div>
+
+        </div>
+
+        <div
+          class="transcript-empty"
+          id="transcriptEmpty"
+        >
+          Your timestamped words will appear here after transcription.
+        </div>
+
+        <div
+          class="transcript-list hidden"
+          id="transcriptList"
+        ></div>
+
       </section>
 
+      <!-- EXPORT -->
+
       <section class="export-row">
-        <div><span class="step">04</span><h2>Export your video</h2><p>Render captions into a new MP4 file.</p></div>
-        <button class="button primary" id="renderBtn" disabled>Render MP4 <span>→</span></button>
+
+        <div>
+          <span class="step">04</span>
+          <h2>Export your video</h2>
+          <p>
+            Render your captions into a downloadable MP4.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          class="button primary"
+          id="renderBtn"
+          disabled
+        >
+          Render MP4 <span>→</span>
+        </button>
+
       </section>
-      <div class="status export-status" id="renderStatus" aria-live="polite"></div>
-      <div class="footnote">SpeechSync is a browser-based prototype. Speech model files are downloaded from Hugging Face on first use. Video/audio files are processed locally in your browser; no upload server is used.</div>
+
+      <div
+        class="status export-status"
+        id="renderStatus"
+        aria-live="polite"
+      ></div>
+
+      <footer class="footnote">
+        SpeechSync processes media in your browser using
+        open-source speech recognition and FFmpeg.
+        Your files are not uploaded to a server.
+      </footer>
+
     </main>
   </div>
-  <script type="module" src="app.js"></script>
+
+  <script type="module" src="./app.js"></script>
+
 </body>
 </html>
