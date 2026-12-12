@@ -15,9 +15,9 @@ const state = {
   progressActive: false
 };
 
-const setStatus = (id, msg) => {
+const setStatus = (id, message) => {
   const el = $(id);
-  if (el) el.textContent = msg;
+  if (el) el.textContent = message;
 };
 
 const fmt = n => `${(n / 1048576).toFixed(1)} MB`;
@@ -25,16 +25,14 @@ const fmt = n => `${(n / 1048576).toFixed(1)} MB`;
 function phase(label) {
   $("progressWrap").classList.remove("hidden");
   $("progressText").textContent = label;
-
-  // No fake percentage for operations without measurable progress.
   $("progressPct").style.display = "none";
   $("progressBar").style.display = "none";
 }
 
-function measuredProgress(label, pct) {
-  if (!Number.isFinite(pct)) return;
+function measuredProgress(label, percentage) {
+  if (!Number.isFinite(percentage)) return;
 
-  const value = Math.max(0, Math.min(99, pct));
+  const value = Math.max(0, Math.min(99, percentage));
 
   $("progressWrap").classList.remove("hidden");
   $("progressText").textContent = label;
@@ -90,6 +88,10 @@ function downloadBlob(blob, name) {
 
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
+
+// --------------------------------------------------
+// FILE PREVIEW AND UPLOAD
+// --------------------------------------------------
 
 function showMediaPreview(file) {
   let media = $("uploadedMedia");
@@ -153,10 +155,10 @@ function selectFile(file) {
   $("transcriptList").classList.add("hidden");
   $("wordCount").textContent = "0 words";
 
+  $("progressWrap").classList.add("hidden");
+
   showMediaPreview(file);
   updatePreview();
-
-  $("progressWrap").classList.add("hidden");
 
   setStatus("status", "File loaded. Ready to transcribe.");
   setStatus("renderStatus", "");
@@ -187,7 +189,6 @@ $("removeFile").onclick = () => {
   $("transcriptEmpty").classList.remove("hidden");
   $("transcriptList").classList.add("hidden");
   $("wordCount").textContent = "0 words";
-
   $("progressWrap").classList.add("hidden");
 
   updatePreview();
@@ -215,7 +216,10 @@ dz.addEventListener("drop", e => {
   if (file) selectFile(file);
 });
 
-// FFmpeg loader: uses your own Netlify-hosted worker.
+// --------------------------------------------------
+// FFMPEG
+// --------------------------------------------------
+
 async function getFFmpeg() {
   if (state.ffmpeg?.loaded) return state.ffmpeg;
 
@@ -238,11 +242,8 @@ async function getFFmpeg() {
   const coreBase =
     "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm";
 
-  const workerURL =
-    `${location.origin}/ffmpeg/worker.js`;
-
   await ff.load({
-    classWorkerURL: workerURL,
+    classWorkerURL: `${location.origin}/ffmpeg/worker.js`,
 
     coreURL: await toBlobURL(
       `${coreBase}/ffmpeg-core.js`,
@@ -256,6 +257,7 @@ async function getFFmpeg() {
   });
 
   state.ffmpeg = ff;
+
   return ff;
 }
 
@@ -273,11 +275,16 @@ async function runFFmpeg(ff, args, label) {
     }
 
     completedProgress(`${label} complete`);
+
     return code;
   } finally {
     state.progressActive = false;
   }
 }
+
+// --------------------------------------------------
+// WHISPER MODEL
+// --------------------------------------------------
 
 async function getTranscriber() {
   if (state.transcriber) return state.transcriber;
@@ -285,18 +292,19 @@ async function getTranscriber() {
   env.allowLocalModels = false;
   env.useBrowserCache = true;
 
-  phase("Loading Whisper speech model…");
+  phase("Loading timestamp-enabled Whisper model…");
 
   state.transcriber = await pipeline(
     "automatic-speech-recognition",
-    "onnx-community/whisper-tiny",
+    "onnx-community/whisper-tiny_timestamped",
     {
       dtype: "q8",
+
       progress_callback: p => {
-        if (p.status === "download") {
-          phase("Downloading speech model…");
-        } else if (p.status === "initiate") {
+        if (p.status === "initiate") {
           phase("Loading speech model…");
+        } else if (p.status === "download") {
+          phase("Downloading speech model…");
         } else if (p.status === "progress") {
           phase("Downloading speech model…");
         } else if (p.status === "done") {
@@ -309,12 +317,21 @@ async function getTranscriber() {
   return state.transcriber;
 }
 
+// --------------------------------------------------
+// AUDIO DECODING
+// --------------------------------------------------
+
 async function decodeWav(ff) {
   const data = await ff.readFile("speech.wav");
 
-  const ctx = new (
-    window.AudioContext || window.webkitAudioContext
-  )();
+  const AudioContextClass =
+    window.AudioContext || window.webkitAudioContext;
+
+  if (!AudioContextClass) {
+    throw new Error("This browser does not support AudioContext.");
+  }
+
+  const ctx = new AudioContextClass();
 
   try {
     const copy = data.buffer.slice(
@@ -334,17 +351,23 @@ async function decodeWav(ff) {
   }
 }
 
+// --------------------------------------------------
+// WORD TIMESTAMPS
+// --------------------------------------------------
+
 function normalizeWords(result) {
   const output = [];
 
   for (const chunk of result.chunks || []) {
     const text = (chunk.text || "").trim();
+
     if (!text) continue;
 
     const start = Number(chunk.timestamp?.[0]) || 0;
     const end = Number(chunk.timestamp?.[1]) || start;
 
     const parts = text.match(/\S+/g) || [];
+
     if (!parts.length) continue;
 
     if (parts.length === 1) {
@@ -372,8 +395,15 @@ function normalizeWords(result) {
       Number.isFinite(w.start) &&
       Number.isFinite(w.end)
     )
-    .map((w, index) => ({ ...w, index }));
+    .map((w, index) => ({
+      ...w,
+      index
+    }));
 }
+
+// --------------------------------------------------
+// TRANSCRIPTION
+// --------------------------------------------------
 
 $("transcribeBtn").onclick = async () => {
   if (!state.file) return;
@@ -411,7 +441,10 @@ $("transcribeBtn").onclick = async () => {
 
     phase("Preparing audio for recognition…");
 
-    const { audio, sampling_rate } = await decodeWav(ff);
+    const {
+      audio,
+      sampling_rate
+    } = await decodeWav(ff);
 
     phase("Transcribing speech…");
 
@@ -443,7 +476,7 @@ $("transcribeBtn").onclick = async () => {
     );
 
   } catch (err) {
-    console.error(err);
+    console.error("Transcription error:", err);
 
     phase("Transcription failed.");
 
@@ -453,10 +486,16 @@ $("transcribeBtn").onclick = async () => {
     );
   } finally {
     state.progressActive = false;
+
     setBusy(false);
+
     $("transcribeBtn").textContent = "Transcribe video →";
   }
 };
+
+// --------------------------------------------------
+// TRANSCRIPT DISPLAY
+// --------------------------------------------------
 
 function showTranscript() {
   $("transcriptEmpty").classList.add("hidden");
@@ -471,6 +510,7 @@ function showTranscript() {
     word.textContent = w.word;
 
     const time = document.createElement("small");
+
     time.textContent =
       `${w.start.toFixed(2)}s – ${w.end.toFixed(2)}s`;
 
@@ -498,19 +538,32 @@ function showTranscript() {
   updatePreview();
 }
 
+// --------------------------------------------------
+// JSON DOWNLOAD
+// --------------------------------------------------
+
 $("downloadJson").onclick = () => {
   if (!state.words.length) return;
 
   const blob = new Blob(
-    [JSON.stringify({ words: state.words }, null, 2)],
-    { type: "application/json" }
+    [JSON.stringify({
+      words: state.words
+    }, null, 2)],
+    {
+      type: "application/json"
+    }
   );
 
   downloadBlob(blob, "words.json");
 };
 
+// --------------------------------------------------
+// CAPTION STYLE CONTROLS
+// --------------------------------------------------
+
 $("styleGrid").addEventListener("click", e => {
   const btn = e.target.closest("[data-style]");
+
   if (!btn) return;
 
   state.style = btn.dataset.style;
@@ -522,7 +575,12 @@ $("styleGrid").addEventListener("click", e => {
   updatePreview();
 });
 
-["fontSize", "position", "textColor", "highlightColor"].forEach(id => {
+[
+  "fontSize",
+  "position",
+  "textColor",
+  "highlightColor"
+].forEach(id => {
   $(id).addEventListener("input", () => {
     if (id === "fontSize") {
       $("fontSizeOut").textContent = $("fontSize").value;
@@ -534,6 +592,7 @@ $("styleGrid").addEventListener("click", e => {
 
 function updatePreview() {
   const caption = $("previewCaption");
+
   caption.innerHTML = "";
 
   if (!state.words.length) {
@@ -547,7 +606,10 @@ function updatePreview() {
     return;
   }
 
-  const words = state.words.slice(0, 6).map(w => w.word);
+  const words = state.words
+    .slice(0, 6)
+    .map(w => w.word);
+
   const active = Math.min(1, words.length - 1);
 
   words.forEach((word, i) => {
@@ -557,6 +619,7 @@ function updatePreview() {
       "word" + (i === active ? " active" : "");
 
     span.textContent = word + " ";
+
     caption.append(span);
   });
 
@@ -577,8 +640,13 @@ function updatePreview() {
         : "end";
 }
 
+// --------------------------------------------------
+// ASS SUBTITLE GENERATION
+// --------------------------------------------------
+
 function assTime(t) {
   const cs = Math.max(0, Math.floor(t * 100));
+
   const h = Math.floor(cs / 360000);
   const m = Math.floor(cs / 6000) % 60;
   const s = Math.floor(cs / 100) % 60;
@@ -606,6 +674,7 @@ function assColor(hex) {
 
 function makeAss() {
   const size = Number($("fontSize").value);
+
   const color = assColor($("textColor").value);
   const highlight = assColor($("highlightColor").value);
 
@@ -632,6 +701,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
   if (state.style === "karaoke") {
     for (let i = 0; i < state.words.length; i += 5) {
       const group = state.words.slice(i, i + 5);
+
       const start = group[0].start;
       const end = group[group.length - 1].end;
 
@@ -652,11 +722,25 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     for (const w of state.words) {
       let tags = "";
 
-      if (state.style === "pop") tags = "\\fscx125\\fscy125";
-      if (state.style === "typewriter") tags = "\\bord2";
-      if (state.style === "shake") tags = "\\frz3";
-      if (state.style === "slide") tags = "\\fad(150,100)";
-      if (state.style === "glow") tags = "\\blur2";
+      if (state.style === "pop") {
+        tags = "\\fscx125\\fscy125";
+      }
+
+      if (state.style === "typewriter") {
+        tags = "\\bord2";
+      }
+
+      if (state.style === "shake") {
+        tags = "\\frz3";
+      }
+
+      if (state.style === "slide") {
+        tags = "\\fad(150,100)";
+      }
+
+      if (state.style === "glow") {
+        tags = "\\blur2";
+      }
 
       events.push(
         `Dialogue: 0,${assTime(w.start)},${assTime(Math.max(w.end, w.start + 0.08))},Main,,0,0,0,,{${tags}}${assEscape(w.word)}`
@@ -667,16 +751,22 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
   return header + events.join("\n") + "\n";
 }
 
+// --------------------------------------------------
+// MP4 RENDERING
+// --------------------------------------------------
+
 $("renderBtn").onclick = async () => {
   if (!state.file || !state.words.length) return;
 
   setBusy(true);
+
   $("renderBtn").textContent = "Rendering…";
 
   try {
     const ff = await getFFmpeg();
 
-    const input = `render-input.${getExtension(state.file)}`;
+    const input =
+      `render-input.${getExtension(state.file)}`;
 
     phase("Reading media for rendering…");
 
@@ -736,7 +826,9 @@ $("renderBtn").onclick = async () => {
     const data = await ff.readFile("speechsync-output.mp4");
 
     downloadBlob(
-      new Blob([data], { type: "video/mp4" }),
+      new Blob([data], {
+        type: "video/mp4"
+      }),
       "speechsync-captioned.mp4"
     );
 
@@ -748,7 +840,7 @@ $("renderBtn").onclick = async () => {
     );
 
   } catch (err) {
-    console.error(err);
+    console.error("Render error:", err);
 
     phase("Rendering failed.");
 
@@ -758,9 +850,15 @@ $("renderBtn").onclick = async () => {
     );
   } finally {
     state.progressActive = false;
+
     setBusy(false);
+
     $("renderBtn").textContent = "Render MP4 →";
   }
 };
+
+// --------------------------------------------------
+// INITIALIZE
+// --------------------------------------------------
 
 updatePreview();
