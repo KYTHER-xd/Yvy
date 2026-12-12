@@ -1,14 +1,18 @@
+
 import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2";
 import { FFmpeg } from "https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/index.js";
 import { toBlobURL } from "https://cdn.jsdelivr.net/npm/@ffmpeg/util@0.12.2/dist/esm/index.js";
 
 const $ = id => document.getElementById(id);
+
 const state = {
   file: null,
   words: [],
   style: "karaoke",
   ffmpeg: null,
-  transcriber: null
+  transcriber: null,
+  progressLabel: "",
+  progressActive: false
 };
 
 const setStatus = (id, msg) => {
@@ -18,11 +22,40 @@ const setStatus = (id, msg) => {
 
 const fmt = n => `${(n / 1048576).toFixed(1)} MB`;
 
-function progress(label, pct) {
+function phase(label) {
+  const wrap = $("progressWrap");
+  wrap.classList.remove("hidden");
+
+  $("progressText").textContent = label;
+
+  // No percentage is shown when the operation has no
+  // reliable measurable progress.
+  $("progressPct").style.display = "none";
+  $("progressBar").style.display = "none";
+}
+
+function measuredProgress(label, pct) {
+  if (!Number.isFinite(pct)) return;
+
+  const value = Math.max(0, Math.min(99, pct));
+
   $("progressWrap").classList.remove("hidden");
   $("progressText").textContent = label;
-  $("progressPct").textContent = `${Math.round(pct)}%`;
-  $("progressBar").style.width = `${pct}%`;
+
+  $("progressPct").style.display = "";
+  $("progressBar").style.display = "";
+
+  $("progressPct").textContent = `${Math.round(value)}%`;
+  $("progressBar").style.width = `${value}%`;
+}
+
+function completedProgress(label) {
+  $("progressWrap").classList.remove("hidden");
+  $("progressText").textContent = label;
+  $("progressPct").style.display = "";
+  $("progressBar").style.display = "";
+  $("progressPct").textContent = "100%";
+  $("progressBar").style.width = "100%";
 }
 
 function setBusy(busy) {
@@ -51,11 +84,14 @@ function isAudio(file) {
 function downloadBlob(blob, name) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
+
   a.href = url;
   a.download = name;
+
   document.body.appendChild(a);
   a.click();
   a.remove();
+
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
@@ -67,12 +103,16 @@ function showMediaPreview(file) {
     media.id = "uploadedMedia";
     media.controls = true;
     media.playsInline = true;
+
     media.style.cssText =
       "width:100%;max-height:320px;display:block;margin:16px 0;border-radius:12px;background:#000";
+
     $("fileRow").after(media);
   }
 
-  if (media.dataset.url) URL.revokeObjectURL(media.dataset.url);
+  if (media.dataset.url) {
+    URL.revokeObjectURL(media.dataset.url);
+  }
 
   const url = URL.createObjectURL(file);
   media.dataset.url = url;
@@ -94,7 +134,10 @@ $("videoInput").addEventListener("change", e => {
 
 function selectFile(file) {
   if (!isVideo(file) && !isAudio(file)) {
-    setStatus("status", "Unsupported file. Choose an MP4, MOV, WEBM, MP3 or WAV file.");
+    setStatus(
+      "status",
+      "Unsupported file. Choose a supported video or audio file."
+    );
     return;
   }
 
@@ -115,6 +158,9 @@ function selectFile(file) {
   $("wordCount").textContent = "0 words";
 
   showMediaPreview(file);
+  updatePreview();
+
+  $("progressWrap").classList.add("hidden");
 
   setStatus("status", "File loaded. Ready to transcribe.");
   setStatus("renderStatus", "");
@@ -123,14 +169,18 @@ function selectFile(file) {
 $("removeFile").onclick = () => {
   state.file = null;
   state.words = [];
+
   $("videoInput").value = "";
 
   $("fileRow").classList.add("hidden");
   $("dropzone").classList.remove("hidden");
 
   const media = $("uploadedMedia");
+
   if (media) {
-    if (media.dataset.url) URL.revokeObjectURL(media.dataset.url);
+    if (media.dataset.url) {
+      URL.revokeObjectURL(media.dataset.url);
+    }
     media.remove();
   }
 
@@ -142,7 +192,12 @@ $("removeFile").onclick = () => {
   $("transcriptList").classList.add("hidden");
   $("wordCount").textContent = "0 words";
 
+  $("progressWrap").classList.add("hidden");
+
+  updatePreview();
+
   setStatus("status", "Choose a video to begin.");
+  setStatus("renderStatus", "");
 };
 
 const dz = $("dropzone");
@@ -159,6 +214,7 @@ dz.addEventListener("dragleave", () => {
 dz.addEventListener("drop", e => {
   e.preventDefault();
   dz.style.borderColor = "";
+
   const file = e.dataTransfer.files?.[0];
   if (file) selectFile(file);
 });
@@ -166,18 +222,23 @@ dz.addEventListener("drop", e => {
 async function getFFmpeg() {
   if (state.ffmpeg?.loaded) return state.ffmpeg;
 
-  progress("Loading video processor…", 5);
+  phase("Loading FFmpeg processor…");
 
   const ff = new FFmpeg();
 
   ff.on("log", ({ message }) => {
-    if (/error/i.test(message)) console.warn("FFmpeg:", message);
+    if (/error/i.test(message)) {
+      console.warn("FFmpeg:", message);
+    }
   });
 
   ff.on("progress", ({ progress: p }) => {
-    if (Number.isFinite(p)) {
-      progress("Processing media…", Math.min(90, 10 + p * 75));
-    }
+    if (!state.progressActive || !Number.isFinite(p)) return;
+
+    measuredProgress(
+      state.progressLabel,
+      p * 100
+    );
   });
 
   const base =
@@ -198,11 +259,33 @@ async function getFFmpeg() {
   return ff;
 }
 
+async function runFFmpeg(ff, args, label) {
+  state.progressLabel = label;
+  state.progressActive = true;
+
+  phase(label);
+
+  try {
+    const code = await ff.exec(args);
+
+    if (code !== 0) {
+      throw new Error("FFmpeg could not complete this operation.");
+    }
+
+    completedProgress(`${label} complete`);
+    return code;
+  } finally {
+    state.progressActive = false;
+  }
+}
+
 async function getTranscriber() {
   if (state.transcriber) return state.transcriber;
 
   env.allowLocalModels = false;
   env.useBrowserCache = true;
+
+  phase("Loading Whisper speech model…");
 
   state.transcriber = await pipeline(
     "automatic-speech-recognition",
@@ -210,13 +293,14 @@ async function getTranscriber() {
     {
       dtype: "q8",
       progress_callback: p => {
-        if (p.status === "progress" && p.total) {
-          progress(
-            "Downloading speech model…",
-            45 + Math.min(35, p.progress * 0.35)
-          );
+        if (p.status === "download") {
+          phase("Downloading speech model…");
         } else if (p.status === "initiate") {
-          progress("Loading speech model…", 46);
+          phase("Loading speech model…");
+        } else if (p.status === "progress") {
+          phase("Downloading speech model…");
+        } else if (p.status === "done") {
+          phase("Speech model file loaded…");
         }
       }
     }
@@ -261,7 +345,6 @@ function normalizeWords(result) {
     const end = Number(chunk.timestamp?.[1]) || start;
 
     const parts = text.match(/\S+/g) || [];
-
     if (!parts.length) continue;
 
     if (parts.length === 1) {
@@ -285,7 +368,10 @@ function normalizeWords(result) {
   }
 
   return output
-    .filter(w => Number.isFinite(w.start) && Number.isFinite(w.end))
+    .filter(w =>
+      Number.isFinite(w.start) &&
+      Number.isFinite(w.end)
+    )
     .map((w, index) => ({ ...w, index }));
 }
 
@@ -300,38 +386,34 @@ $("transcribeBtn").onclick = async () => {
 
     const input = `input.${getExtension(state.file)}`;
 
-    progress("Reading your file…", 8);
+    phase("Reading selected file…");
 
     await ff.writeFile(
       input,
       new Uint8Array(await state.file.arrayBuffer())
     );
 
-    progress("Extracting audio…", 15);
-
-    const extractCode = await ff.exec([
-      "-y",
-      "-i", input,
-      "-vn",
-      "-ac", "1",
-      "-ar", "16000",
-      "-c:a", "pcm_s16le",
-      "speech.wav"
-    ]);
-
-    if (extractCode !== 0) {
-      throw new Error("Could not extract audio from this file.");
-    }
-
-    progress("Loading speech recognition…", 45);
+    await runFFmpeg(
+      ff,
+      [
+        "-y",
+        "-i", input,
+        "-vn",
+        "-ac", "1",
+        "-ar", "16000",
+        "-c:a", "pcm_s16le",
+        "speech.wav"
+      ],
+      "Extracting audio…"
+    );
 
     const transcriber = await getTranscriber();
 
-    progress("Preparing audio…", 80);
+    phase("Preparing audio for recognition…");
 
     const { audio, sampling_rate } = await decodeWav(ff);
 
-    progress("Transcribing speech…", 85);
+    phase("Transcribing speech…");
 
     const result = await transcriber(audio, {
       sampling_rate,
@@ -353,7 +435,7 @@ $("transcribeBtn").onclick = async () => {
     $("downloadJson").disabled = false;
     $("renderBtn").disabled = false;
 
-    progress("Transcription complete", 100);
+    completedProgress("Transcription complete");
 
     setStatus(
       "status",
@@ -362,9 +444,15 @@ $("transcribeBtn").onclick = async () => {
 
   } catch (err) {
     console.error(err);
-    setStatus("status", `Error: ${err.message || err}`);
-    progress("Stopped", 0);
+
+    phase("Transcription failed.");
+
+    setStatus(
+      "status",
+      `Error: ${err.message || err}`
+    );
   } finally {
+    state.progressActive = false;
     setBusy(false);
     $("transcribeBtn").textContent = "Transcribe video →";
   }
@@ -395,6 +483,7 @@ function showTranscript() {
       );
 
       const media = $("uploadedMedia");
+
       if (media && isVideo(state.file)) {
         media.currentTime = w.start;
       }
@@ -403,7 +492,9 @@ function showTranscript() {
     $("transcriptList").append(el);
   });
 
-  $("wordCount").textContent = `${state.words.length} words`;
+  $("wordCount").textContent =
+    `${state.words.length} words`;
+
   updatePreview();
 }
 
@@ -442,27 +533,40 @@ $("styleGrid").addEventListener("click", e => {
 });
 
 function updatePreview() {
-  const words = state.words.length
-    ? state.words.slice(0, 6).map(w => w.word)
-    : ["Your", "words", "go", "here."];
+  const caption = $("previewCaption");
+  caption.innerHTML = "";
 
+  // Do not display invented example words.
+  if (!state.words.length) {
+    $("preview").style.alignItems =
+      $("position").value === "top"
+        ? "start"
+        : $("position").value === "middle"
+          ? "center"
+          : "end";
+
+    return;
+  }
+
+  const words = state.words.slice(0, 6).map(w => w.word);
   const active = Math.min(1, words.length - 1);
-
-  $("previewCaption").innerHTML = "";
 
   words.forEach((word, i) => {
     const span = document.createElement("span");
-    span.className = "word" + (i === active ? " active" : "");
+
+    span.className =
+      "word" + (i === active ? " active" : "");
+
     span.textContent = word + " ";
-    $("previewCaption").append(span);
+    caption.append(span);
   });
 
-  $("previewCaption").style.fontSize =
+  caption.style.fontSize =
     `${Math.max(18, Number($("fontSize").value) * 0.48)}px`;
 
-  $("previewCaption").style.color = $("textColor").value;
+  caption.style.color = $("textColor").value;
 
-  $("previewCaption").querySelectorAll(".active").forEach(el => {
+  caption.querySelectorAll(".active").forEach(el => {
     el.style.color = $("highlightColor").value;
   });
 
@@ -485,11 +589,14 @@ function assTime(t) {
 }
 
 function assEscape(s) {
-  return String(s).replace(/[{}\\]/g, "").replace(/\n/g, " ");
+  return String(s)
+    .replace(/[{}\\]/g, "")
+    .replace(/\n/g, " ");
 }
 
 function assColor(hex) {
   const n = parseInt(hex.slice(1), 16);
+
   const bgr =
     ((n & 255) << 16) |
     (n & 0x00ff00) |
@@ -572,6 +679,8 @@ $("renderBtn").onclick = async () => {
 
     const input = `render-input.${getExtension(state.file)}`;
 
+    phase("Reading media for rendering…");
+
     await ff.writeFile(
       input,
       new Uint8Array(await state.file.arrayBuffer())
@@ -581,8 +690,6 @@ $("renderBtn").onclick = async () => {
       "captions.ass",
       new TextEncoder().encode(makeAss())
     );
-
-    progress("Rendering captions…", 10);
 
     let args;
 
@@ -619,13 +726,13 @@ $("renderBtn").onclick = async () => {
       ];
     }
 
-    const code = await ff.exec(args);
+    await runFFmpeg(
+      ff,
+      args,
+      "Rendering captioned video…"
+    );
 
-    if (code !== 0) {
-      throw new Error("FFmpeg could not render this file.");
-    }
-
-    progress("Preparing download…", 95);
+    phase("Preparing exported video…");
 
     const data = await ff.readFile("speechsync-output.mp4");
 
@@ -634,16 +741,24 @@ $("renderBtn").onclick = async () => {
       "speechsync-captioned.mp4"
     );
 
-    progress("Export complete", 100);
-    setStatus("renderStatus", "Your captioned MP4 is ready.");
+    completedProgress("Export complete");
+
+    setStatus(
+      "renderStatus",
+      "Your captioned MP4 is ready."
+    );
 
   } catch (err) {
     console.error(err);
+
+    phase("Rendering failed.");
+
     setStatus(
       "renderStatus",
       `Render failed: ${err.message || err}. Try a smaller file or a supported MP4.`
     );
   } finally {
+    state.progressActive = false;
     setBusy(false);
     $("renderBtn").textContent = "Render MP4 →";
   }
